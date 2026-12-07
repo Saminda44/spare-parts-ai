@@ -1,0 +1,138 @@
+# Gold-table contract shared by every project in the portfolio.
+#
+# The gold layer is produced by spare-parts-ml-data-pipeline (Databricks, Delta Lake).
+# Each ML project reads these tables in "real" mode and generates tables of the same
+# shape in "demo" mode, so the same code runs on both.
+#
+# Only the columns that downstream projects use are listed; the gold tables carry more.
+# Types: string | int | float | date. "required: true" means a project may rely on the
+# column being present and non-null. Each project copies the part of this file it needs
+# (no shared code between repositories).
+#
+# Export for local use: one Parquet or CSV file per table, named <table>.parquet / .csv.
+
+version: 1
+
+tables:
+  gld_mc_spareparts_orders:
+    description: Dealer order lines for motorcycle spare parts (demand series; orders, not billed sales)
+    grain: one row per sales document item
+    key: [Sales_Document, Material]
+    columns:
+      Sales_Document:          {type: string, required: true}
+      Material:                {type: string, required: true}
+      Material_Description:    {type: string, required: true}
+      Material_Type:           {type: string, required: true, values: [MC Spareparts, Tyre, Lubricant, Battery]}
+      Order_Quantity_Item:     {type: float,  required: true, min: 0}
+      Confirmed_Quantity_Item: {type: float,  required: false, min: 0}
+      Lost_Quantity_Item:      {type: int,    required: false}
+      Net_Price:               {type: float,  required: false, min: 0}
+      Net_Value_Item:          {type: float,  required: false}
+      Lost_Value_Item:         {type: float,  required: false}
+      Sales_Type:              {type: string, required: true, values: [Sale, Credit, Cash, Returned]}
+      Sold-to_Party:           {type: string, required: true}
+      Type:                    {type: string, required: true, values: [MC, OBM]}
+      RM:                      {type: string, required: false}
+      ASE:                     {type: string, required: false}
+      Province:                {type: string, required: false}
+      District:                {type: string, required: false}
+      Document_Date:           {type: date,   required: true}
+
+  gld_obm_spareparts_orders:
+    description: Dealer order lines for outboard-motor parts; same columns as gld_mc_spareparts_orders without Material_Type
+    same_as: gld_mc_spareparts_orders
+    drop_columns: [Material_Type]
+
+  gld_mc_spareparts_sales:
+    description: Billed sales lines for motorcycle spare parts (censored by stock-outs; a check, not the demand series)
+    grain: one row per billing document item
+    key: [Billing_Document, Material]
+    columns:
+      Billing_Document:     {type: string, required: true}
+      Billing_Date:         {type: date,   required: true}
+      Material:             {type: string, required: true}
+      Material_Description: {type: string, required: true}
+      Material_Type:        {type: string, required: true}
+      SlsVolQty:            {type: float,  required: true}
+      Net_Sales:            {type: float,  required: true}
+      Cost:                 {type: float,  required: false}
+      Dealer_Id:            {type: string, required: true}
+      Type:                 {type: string, required: false}
+      Province:             {type: string, required: false}
+
+  gld_stock_position:
+    description: Parts master with supersession chain, stock on hand and open purchase orders by arrival month
+    grain: one row per material
+    key: [Material]
+    columns:
+      Material:             {type: string, required: true}
+      Latest_SS:            {type: string, required: false, note: latest part number in the supersession chain}
+      Material_description: {type: string, required: true}
+      Material_Type:        {type: string, required: false}
+      Material_Group:       {type: string, required: false}
+      Brand:                {type: string, required: false}
+      Unrestricted:         {type: float,  required: false, note: units on hand; null = not stocked}
+      Plant:                {type: string, required: false}
+    column_patterns:
+      - pattern: "^(1st|2nd|3rd|[4-9]th|10th)_Supersede$"
+        type: string
+        note: earlier part numbers in the chain, oldest first
+      - pattern: "^[A-Z][a-z]{2}_[0-9]{4}$"
+        type: int
+        note: open purchase-order quantity arriving that month, e.g. Oct_2026
+
+  gld_unit_sales:
+    description: Motorcycle sales by vehicle (VIN). Contains personal data; never export outside the company
+    grain: one row per vehicle sold
+    key: [VIN]
+    columns:
+      Billing_Date:    {type: date,   required: true}
+      Year:            {type: int,    required: true}
+      Month:           {type: int,    required: true}
+      Model:           {type: string, required: true}
+      Model_Name:      {type: string, required: false}
+      Color:           {type: string, required: false}
+      Type:            {type: string, required: false}
+      VIN:             {type: string, required: true, personal_data: true}
+      SlsVolQty:       {type: float,  required: true}
+      Net_Sales:       {type: float,  required: false}
+      Dealer_Code:     {type: string, required: false}
+      Province:        {type: string, required: false}
+      Age_At_Purchase: {type: int,    required: false, personal_data: true}
+
+  gld_uio:
+    description: Units in operation (registrations) by model, colour and year
+    grain: one row per model, colour and year
+    key: [Model, Color, Year]
+    columns:
+      Model:           {type: string, required: true}
+      Year:            {type: int,    required: true}
+      Model_Name:      {type: string, required: false}
+      Status:          {type: string, required: false}
+      Model_Family:    {type: string, required: false}
+      Motorcycle_Type: {type: string, required: false}
+      Segment:         {type: string, required: false}
+      cc:              {type: string, required: false}
+      Color:           {type: string, required: true}
+      Color_Family:    {type: string, required: false}
+      Units:           {type: float,  required: true, min: 0}
+
+# Feature tables: what each project hands to the next (CSV, one file per table).
+feature_tables:
+  feat_part_catalogue:   {writer: catalogue-pdf-llm-extraction, key: [Material], columns: [Material, Material_description, section]}
+  feat_part_type:        {writer: parts-text-classification, key: [Material], columns: [Material, part_type, confidence]}
+  feat_uio_by_age:       {writer: vehicle-parc-forecasting, key: [family, age], columns: [family, age, uio], note: real mode adds scenario and when}
+  feat_forecast:         {writer: intermittent-demand-forecasting, key: [part, month], columns: [part, month, forecast, model, demand_class]}
+  feat_abc_xyz_fsn:      {writer: intermittent-demand-forecasting, key: [part], columns: [part, abc, xyz, fsn, segment, plan]}
+  feat_buffers:          {writer: inventory-simulation-optimisation, key: [part], columns: [part, abc, forecast_per_month, buffer]}
+  feat_order_proposal:   {writer: inventory-simulation-optimisation, key: [part], columns: [part, on_hand, projected_at_landing, order_qty, order_value]}
+
+# Which project reads and writes what.
+consumers:
+  catalogue-pdf-llm-extraction:     {reads: [raw pdf catalogues, part master], writes: [feat_part_catalogue]}
+  parts-text-classification:        {reads: [gld_stock_position or feat_part_catalogue], writes: [feat_part_type]}
+  vehicle-parc-forecasting:         {reads: [gld_unit_sales], writes: [feat_uio_by_age]}
+  intermittent-demand-forecasting:  {reads: [gld_mc_spareparts_orders, gld_obm_spareparts_orders, gld_mc_spareparts_sales, gld_stock_position], writes: [feat_forecast, feat_abc_xyz_fsn]}
+  inventory-simulation-optimisation: {reads: [feat_forecast, gld_stock_position], writes: [feat_buffers, feat_order_proposal]}
+  inventory-rl:                     {reads: [gld_mc_spareparts_orders], writes: []}
+  forecast-monitoring-mlops:        {reads: [], writes: [], note: demo stream only until weekly price and promotion data exist in gold}
