@@ -1,5 +1,7 @@
 # Spare Parts AI
 
+[![CI](https://github.com/Saminda44/spare-parts-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/Saminda44/spare-parts-ai/actions/workflows/ci.yml) ![Python 3.12](https://img.shields.io/badge/python-3.12-blue) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 An end-to-end AI system for a motorcycle spare parts business: from raw ERP extracts to a
 monthly order proposal. It is split into nine repositories, one per problem, that connect
 through files. This repository is the hub. It runs the whole chain on one dataset, builds
